@@ -96,6 +96,18 @@
   .shop span{font-size:13px;color:var(--muted);white-space:nowrap}
   .shop input{flex:1;min-width:0;padding:6px 8px;font-size:16px;font-weight:600;border-radius:7px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
   .shop input:focus{outline:none;border-color:var(--wood2)}
+  .shop{flex-wrap:wrap}
+  .shop input[type=text]{min-width:120px}
+  .shop input[type=date]{flex:none;width:150px;font-size:14px;padding:5px 6px}
+  .modal{position:fixed;inset:0;background:#0008;z-index:20;display:none;align-items:flex-end;justify-content:center}
+  .modal.on{display:flex}
+  .sheet{background:var(--bg);width:100%;max-width:760px;max-height:85vh;overflow:auto;border-radius:16px 16px 0 0;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
+  .sheet .ml{margin-bottom:6px}
+  .inv{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+  .inv .actions{margin:6px 0 0}
+  .inv button.btn{min-width:60px;padding:6px;font-size:13px}
+  .invtxt{display:none;white-space:pre-wrap;font-family:inherit;font-size:13px;background:var(--bg);border-radius:8px;padding:8px;margin:6px 0 0}
+  .inv.open .invtxt{display:block}
   /* الثيمات */
   body[data-theme="night"]{--bg:#0f1115;--card:#181b22;--ink:#eceff4;--muted:#98a2b3;--wood:#6d7de8;--wood2:#8f9cf5;--line:#2a2f3a;--danger:#ff7b72;--ok:#5fd18a}
   body[data-theme="green"]{--bg:#eef3ec;--card:#fbfdfa;--ink:#14261a;--muted:#5f7366;--wood:#2e6b3f;--wood2:#4f9a63;--line:#cfdfd0;--danger:#b3261e;--ok:#1e6b3a}
@@ -117,6 +129,7 @@
 <header>
   <div class="hrow">
     <h1><img src="logo.png" class="logo" alt=""> حاسبة الخشب</h1>
+    <button class="thbtn" id="hsBtn" title="سجل الفواتير">📜</button>
     <button class="thbtn" id="thBtn" title="الثيمات">🎨</button>
     <div class="div-box v-wood">÷ <input id="divisor" type="number" inputmode="decimal" value="10000"></div>
   </div>
@@ -129,7 +142,7 @@
 
 <main>
   <div class="view v-wood">
-    <div class="shop"><span>🏭 الورشة / العميل</span><input id="wName" type="text" placeholder="اكتب اسم الورشة"></div>
+    <div class="shop"><span>🏭 الورشة / العميل</span><input id="wName" type="text" placeholder="اكتب اسم الورشة"><input id="wDate" type="date"></div>
     <div id="list"></div>
     <div class="actions">
       <button class="btn add" id="addBtn">➕ إضافة قطعة</button>
@@ -139,7 +152,7 @@
   </div>
 
   <div class="view v-mdf">
-    <div class="shop"><span>🏭 الورشة / العميل</span><input id="mName" type="text" placeholder="اكتب اسم الورشة"></div>
+    <div class="shop"><span>🏭 الورشة / العميل</span><input id="mName" type="text" placeholder="اكتب اسم الورشة"><input id="mDate" type="date"></div>
     <div class="cfg">
       <label>طول اللوح<input id="mBL" type="number" inputmode="decimal"></label>
       <label>عرض اللوح<input id="mBW" type="number" inputmode="decimal"></label>
@@ -185,18 +198,24 @@
   </div>
 </footer>
 
+<div class="modal" id="hsModal"><div class="sheet">
+  <div class="ml"><b>📜 سجل الفواتير</b><button class="del" id="hsClose" style="font-size:20px;color:var(--ink)">✕</button></div>
+  <div id="hsList"></div>
+  <button class="btn clr" id="hsClear" style="width:100%;margin-top:4px">🗑️ مسح السجل كله</button>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 const KEY = 'wood-calc-v1';
 const $ = id => document.getElementById(id);
 const MDF_DEF = () => ({ name:'', bl:244, bw:122, kerf:0, rot:true, price:'', pieces:[] });
-let state = { divisor: 10000, price: '', pieces: [], hist: { w: [], t: [] }, tab:'wood', theme:'wood', wName:'', mdf: MDF_DEF() };
+let state = { divisor: 10000, price: '', pieces: [], hist: { w: [], t: [] }, tab:'wood', theme:'wood', wName:'', wDate:'', invoices:[], mdf: MDF_DEF() };
 
 function load(){
   try{ const s = JSON.parse(localStorage.getItem(KEY)); if(s && s.pieces) state = Object.assign(state, s); }catch(e){}
   if(!state.hist) state.hist = { w: [], t: [] };
   state.mdf = Object.assign(MDF_DEF(), state.mdf || {});
+  if(!Array.isArray(state.invoices)) state.invoices = [];
   if(!state.pieces.length) for(let i=0;i<3;i++) state.pieces.push(blank());
   if(!state.mdf.pieces.length) for(let i=0;i<3;i++) state.mdf.pieces.push(mblank());
 }
@@ -258,14 +277,10 @@ function remember(f, v){
   if(f !== 'w' && f !== 't') return;
   const x = n(v); if(!x) return;
   const h = state.hist[f].filter(y => y !== x); h.unshift(x);
-  state.hist[f] = h.slice(0, 15); save();
+  state.hist[f] = h.slice(0, 3); save();
 }
 
-function suggestions(f){
-  const cur = state.pieces.map(p => n(p[f])).filter(x => x);
-  const all = [...new Set([...cur, ...state.hist[f]])];
-  return all.sort((a,b) => a-b);
-}
+function suggestions(f){ return (state.hist[f] || []).slice(0, 3); }
 
 function showSugg(el, inp, p){
   const box = el.querySelector('.sugg'), f = inp.dataset.f;
@@ -323,14 +338,23 @@ $('clearBtn').onclick = () => {
   if(!confirm('مسح كل القطع؟')) return;
   state.pieces = [blank(), blank(), blank()]; save(); render();
 };
-$('shareBtn').onclick = () => {
-  let txt = 'حساب الخشب\n' + (state.wName.trim() ? 'الورشة: ' + state.wName.trim() + '\n' : '');
+function woodText(){
+  let txt = 'حساب الخشب\n';
+  if(state.wName.trim()) txt += 'الورشة: ' + state.wName.trim() + '\n';
+  if(state.wDate) txt += 'التاريخ: ' + fd(state.wDate) + '\n';
   state.pieces.forEach((p,i) => {
     if(!(n(p.l)&&n(p.w)&&n(p.t))) return;
     txt += `${i+1}) ${p.l} × ${p.w} × ${p.t}${n(p.q)>1?' × '+p.q+' قطع':''} = ${fmt(pieceVal(p))}\n`;
   });
   txt += `الإجمالي = ${fmt(totals())}`;
   if(n(state.price)) txt += `\nالتكلفة = ${$('cost').textContent}`;
+  return txt;
+}
+$('shareBtn').onclick = () => {
+  const txt = woodText();
+  addInvoice({ type:'wood', name:state.wName.trim(), date:state.wDate, txt,
+    total: 'الإجمالي ' + fmt(totals()) + (n(state.price) ? ' • ' + $('cost').textContent : ''),
+    data: JSON.parse(JSON.stringify({ divisor:state.divisor, price:state.price, pieces:state.pieces })) });
   shareText(txt);
 };
 $('divisor').oninput = e => { state.divisor = e.target.value; save();
@@ -415,16 +439,20 @@ $('mClear').onclick = () => {
   M().pieces = [mblank(), mblank(), mblank()]; save(); mRender();
 };
 $('mShare').onclick = () => {
-  let txt = `حساب ألواح MDF (${M().bl}×${M().bw})\n` + (M().name.trim() ? 'الورشة: ' + M().name.trim() + '\n' : '');
+  let txt = `حساب ألواح MDF (${M().bl}×${M().bw})\n`;
+  if(M().name.trim()) txt += 'الورشة: ' + M().name.trim() + '\n';
+  if(M().date) txt += 'التاريخ: ' + fd(M().date) + '\n';
   M().pieces.forEach((p,i) => {
     if(!(n(p.l)&&n(p.w))) return;
     txt += `${i+1}) ${p.l} × ${p.w}${n(p.q)>1?' × '+p.q+' قطع':''}\n`;
   });
   txt += `الإجمالي = ${$('mBoards').textContent} لوح (${$('mSub').textContent})`;
   if(n(M().price)) txt += `\nالتكلفة = ${$('mCost').textContent}`;
+  addInvoice({ type:'mdf', name:M().name.trim(), date:M().date, txt,
+    total: 'الإجمالي ' + $('mBoards').textContent + ' لوح' + (n(M().price) ? ' • ' + $('mCost').textContent : ''),
+    data: JSON.parse(JSON.stringify({ bl:M().bl, bw:M().bw, price:M().price, pieces:M().pieces })) });
   shareText(txt);
 };
-
 
 /* ---------- الثيمات ---------- */
 const THEMES = [
@@ -448,10 +476,72 @@ $('themes').querySelectorAll('.th').forEach(b => b.onclick = () => { applyTheme(
 $('thBtn').onclick = e => { e.stopPropagation(); $('themes').classList.toggle('on'); };
 document.addEventListener('click', e => { if(!$('themes').contains(e.target)) $('themes').classList.remove('on'); });
 
+/* ---------- التاريخ + السجل ---------- */
+function today(){ const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+function fd(iso){ return iso ? iso.split('-').reverse().join('/') : ''; }
+const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function addInvoice(inv){
+  const last = state.invoices[0];
+  if(last && last.txt === inv.txt) return;
+  inv.id = Date.now();
+  state.invoices.unshift(inv);
+  state.invoices = state.invoices.slice(0, 200);
+  save();
+}
+function hsRender(){
+  const box = $('hsList');
+  if(!state.invoices.length){ box.innerHTML = '<div class="small" style="text-align:center;padding:24px">لسه مفيش فواتير اتشاركت</div>'; return; }
+  box.innerHTML = state.invoices.map(v => `<div class="inv" data-id="${v.id}">
+    <div class="ml"><b>${v.type==='mdf'?'📐':'🪵'} ${esc(v.name) || 'بدون اسم'}</b><span class="small">${fd(v.date)}</span></div>
+    <div class="small">${esc(v.total)}</div>
+    <pre class="invtxt">${esc(v.txt)}</pre>
+    <div class="actions">
+      <button class="btn sec" data-a="view">👁️ تفاصيل</button>
+      <button class="btn sec" data-a="open">🔁 فتح</button>
+      <button class="btn add" data-a="share">📤 مشاركة</button>
+      <button class="btn clr" data-a="del">🗑️</button>
+    </div></div>`).join('');
+}
+function openInvoice(v){
+  const d = JSON.parse(JSON.stringify(v.data));
+  if(v.type === 'mdf'){
+    Object.assign(M(), d, { name:v.name, date:v.date });
+    if(!M().pieces.length) M().pieces.push(mblank());
+    $('mBL').value = M().bl; $('mBW').value = M().bw; $('mPrice').value = M().price;
+    $('mName').value = M().name; $('mDate').value = M().date || '';
+    mRender(); setTab('mdf');
+  } else {
+    state.divisor = d.divisor; state.price = d.price; state.wName = v.name; state.wDate = v.date;
+    state.pieces = d.pieces.length ? d.pieces : [blank()];
+    $('divisor').value = state.divisor; $('price').value = state.price;
+    $('wName').value = state.wName; $('wDate').value = state.wDate || '';
+    render(); setTab('wood');
+  }
+  save(); $('hsModal').classList.remove('on');
+}
+$('hsBtn').onclick = () => { hsRender(); $('hsModal').classList.add('on'); };
+$('hsClose').onclick = () => $('hsModal').classList.remove('on');
+$('hsModal').onclick = e => { if(e.target === $('hsModal')) $('hsModal').classList.remove('on'); };
+$('hsClear').onclick = () => { if(!state.invoices.length || !confirm('مسح سجل الفواتير كله؟')) return; state.invoices = []; save(); hsRender(); };
+$('hsList').onclick = e => {
+  const b = e.target.closest('button[data-a]'); if(!b) return;
+  const el = b.closest('.inv'), v = state.invoices.find(x => String(x.id) === el.dataset.id); if(!v) return;
+  const a = b.dataset.a;
+  if(a === 'view') el.classList.toggle('open');
+  else if(a === 'share') shareText(v.txt);
+  else if(a === 'del'){ if(confirm('حذف الفاتورة من السجل؟')){ state.invoices = state.invoices.filter(x => x !== v); save(); hsRender(); } }
+  else if(a === 'open'){ if(confirm('هيتم استبدال القطع الحالية بالفاتورة دي. متأكد؟')) openInvoice(v); }
+};
+$('wDate').oninput = e => { state.wDate = e.target.value; save(); };
+$('mDate').oninput = e => { M().date = e.target.value; save(); };
+
 /* ---------- تشغيل ---------- */
 load();
 $('divisor').value = state.divisor;
 $('price').value = state.price;
+state.wDate = today(); M().date = today();
+$('wDate').value = state.wDate; $('mDate').value = M().date;
 $('wName').value = state.wName || '';
 $('mName').value = M().name || '';
 $('mBL').value = M().bl; $('mBW').value = M().bw; $('mPrice').value = M().price;
