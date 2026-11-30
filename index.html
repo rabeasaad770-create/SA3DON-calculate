@@ -108,6 +108,8 @@
   .inv button.btn{min-width:60px;padding:6px;font-size:13px}
   .invtxt{display:none;white-space:pre-wrap;font-family:inherit;font-size:13px;background:var(--bg);border-radius:8px;padding:8px;margin:6px 0 0}
   .inv.open .invtxt{display:block}
+  .toast{z-index:30}
+  #impText{width:100%;padding:8px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:14px;resize:vertical}
   /* الثيمات */
   body[data-theme="night"]{--bg:#0f1115;--card:#181b22;--ink:#eceff4;--muted:#98a2b3;--wood:#6d7de8;--wood2:#8f9cf5;--line:#2a2f3a;--danger:#ff7b72;--ok:#5fd18a}
   body[data-theme="green"]{--bg:#eef3ec;--card:#fbfdfa;--ink:#14261a;--muted:#5f7366;--wood:#2e6b3f;--wood2:#4f9a63;--line:#cfdfd0;--danger:#b3261e;--ok:#1e6b3a}
@@ -200,6 +202,15 @@
 
 <div class="modal" id="hsModal"><div class="sheet">
   <div class="ml"><b>📜 سجل الفواتير</b><button class="del" id="hsClose" style="font-size:20px;color:var(--ink)">✕</button></div>
+  <button class="btn add" id="impToggle" style="width:100%;margin-bottom:8px">📥 استيراد فاتورة</button>
+  <div id="impBox" style="display:none;margin-bottom:8px">
+    <textarea id="impText" rows="7" placeholder="الصق هنا نص الفاتورة اللي اتبعتت بالمشاركة (تقدر تلصق أكتر من فاتورة)"></textarea>
+    <div class="actions">
+      <button class="btn sec" id="impPaste">📋 لصق</button>
+      <button class="btn add" id="impGo">✅ استيراد</button>
+      <button class="btn clr" id="impCancel">إلغاء</button>
+    </div>
+  </div>
   <div id="hsList"></div>
   <button class="btn clr" id="hsClear" style="width:100%;margin-top:4px">🗑️ مسح السجل كله</button>
 </div></div>
@@ -535,6 +546,63 @@ $('hsList').onclick = e => {
 };
 $('wDate').oninput = e => { state.wDate = e.target.value; save(); };
 $('mDate').oninput = e => { M().date = e.target.value; save(); };
+
+//PARSE_START
+const ar2en = t => t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').replace(/٬/g, ',');
+const num = t => parseFloat(String(t).replace(/,/g, ''));
+function parseInvoice(chunk){
+  const lines = ar2en(chunk).split('\n').map(x => x.trim()).filter(Boolean);
+  if(!lines.length) return null;
+  const wood = /^حساب الخشب/.test(lines[0]), mdf = /^حساب ألواح/.test(lines[0]);
+  if(!wood && !mdf) return null;
+  const X = '[×xX*]', N = '([\\d.,]+)';
+  const reW = new RegExp(`^\\d+\\)\\s*${N}\\s*${X}\\s*${N}\\s*${X}\\s*${N}(?:\\s*${X}\\s*${N}\\s*قطع\\S*)?\\s*=\\s*${N}`);
+  const reM = new RegExp(`^\\d+\\)\\s*${N}\\s*${X}\\s*${N}(?:\\s*${X}\\s*${N}\\s*قطع\\S*)?\\s*$`);
+  let name = '', date = '', totalStr = '', costStr = '', bl = '244', bw = '122', pieces = [], m;
+  if(mdf && (m = lines[0].match(new RegExp(`\\(\\s*${N}\\s*${X}\\s*${N}\\s*\\)`)))){ bl = m[1]; bw = m[2]; }
+  lines.slice(1).forEach(L => {
+    if((m = L.match(/^الورشة\s*[:：]\s*(.+)$/))) name = m[1].trim();
+    else if((m = L.match(/^التاريخ\s*[:：]\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/))) date = `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+    else if((m = L.match(/^الإجمالي\s*=\s*(.+)$/))) totalStr = m[1].trim();
+    else if((m = L.match(/^التكلفة\s*=\s*(.+)$/))) costStr = m[1].trim();
+    else if(wood && (m = L.match(reW))) pieces.push({ l:m[1], w:m[2], t:m[3], q:m[4] || '1', v:num(m[5]) });
+    else if(mdf && (m = L.match(reM))) pieces.push({ l:m[1], w:m[2], q:m[3] || '1' });
+  });
+  if(!pieces.length) return null;
+  const total = num(totalStr), cost = num(costStr);
+  const price = (cost > 0 && total > 0) ? String(Math.round(cost / total * 100) / 100) : '';
+  const inv = { type: wood ? 'wood' : 'mdf', name, date: date || today(), imported: true,
+    txt: lines.join('\n'), total: 'الإجمالي ' + (totalStr || '—') + (costStr ? ' • ' + costStr : '') };
+  if(wood){
+    const f = pieces.find(p => p.v > 0);
+    let divisor = '10000';
+    if(f){
+      const d0 = num(f.l) * num(f.w) * num(f.t) * num(f.q) / f.v;
+      const snap = [10000, 1000, 100, 1000000, 1728, 144, 1].find(c => Math.abs(d0 / c - 1) < 0.03);
+      divisor = String(snap || Math.round(d0) || 10000);
+    }
+    inv.data = { divisor, price, pieces: pieces.map(p => ({ l:p.l, w:p.w, t:p.t, q:p.q })) };
+  } else inv.data = { bl, bw, price, pieces };
+  return inv;
+}
+//PARSE_END
+$('impToggle').onclick = () => { const b = $('impBox'); b.style.display = b.style.display === 'none' ? 'block' : 'none'; if(b.style.display === 'block') $('impText').focus(); };
+$('impCancel').onclick = () => { $('impBox').style.display = 'none'; $('impText').value = ''; };
+$('impPaste').onclick = async () => { try{ $('impText').value = await navigator.clipboard.readText(); }catch(e){ toast('الصق يدويًا في المربع'); } };
+$('impGo').onclick = () => {
+  const raw = $('impText').value.trim(); if(!raw) return;
+  let added = 0, dup = 0, k = 0;
+  raw.split(/(?=حساب الخشب|حساب ألواح)/).reverse().forEach(c => {
+    const inv = parseInvoice(c); if(!inv) return;
+    if(state.invoices.some(x => x.txt === inv.txt)){ dup++; return; }
+    inv.id = Date.now() + (k++);
+    state.invoices.unshift(inv); added++;
+  });
+  if(!added && !dup){ toast('مقدرتش أقرأ الفاتورة، الصق النص كامل'); return; }
+  state.invoices = state.invoices.slice(0, 200); save();
+  $('impText').value = ''; $('impBox').style.display = 'none'; hsRender();
+  toast(added ? `تم استيراد ${added} فاتورة ✔` + (dup ? ` (${dup} موجودة قبل كده)` : '') : 'الفاتورة موجودة في السجل بالفعل');
+};
 
 /* ---------- تشغيل ---------- */
 load();
